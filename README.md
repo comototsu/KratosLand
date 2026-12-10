@@ -64,3 +64,7 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 CARDANO_NETWORK=preview
 ```
 To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`). Put the key in `off-chain/.env.local` (copy `off-chain/.env.example`); that file is ignored by Git. Never put API keys or wallet mnemonics in the tracked root `.env`.
+
+## Team
+
+- Juan Manuel Roco — [@comototsu](https://github.com/comototsu)

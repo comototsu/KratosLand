@@ -58,12 +58,14 @@ just test-integration
 
 ## Network
 
-The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:
+Copy `.env.example` to `.env` for local configuration. The root `.env` and other local environment files are ignored by Git; never commit credentials or wallet recovery phrases. If a secret was previously committed, removing the file from tracking does not erase Git history: rotate the secret.
+
+The active network is controlled by `CARDANO_NETWORK` in the local `.env`, which every component reads at runtime. This project is generated for **preview**:
 
 ```bash
 CARDANO_NETWORK=preview
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`). Put the key in `off-chain/.env.local` (copy `off-chain/.env.example`); that file is ignored by Git. Never put API keys or wallet mnemonics in the tracked root `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`). Put the key in `off-chain/.env.local` (copy `off-chain/.env.example`); that file is ignored by Git. Provider compatibility and authentication should be verified before connecting. Never put API keys or wallet mnemonics in the root `.env`.
 
 ## Team
 

@@ -1,12 +1,13 @@
 """A full mint → lock → redeem round trip against a real local devnet (Yaci).
 
-Runs only with a devnet (INDEXER_URL, written to ../.env by the devnet's `just
-dev` or exported by its `just test`) and a built blueprint; otherwise it skips,
-so `just test` stays green with no devnet. Select it with `pytest -m integration`.
+Runs only when explicitly enabled and only against a local devnet. Start one
+with `just -f ../devnet/Justfile dev`, then set CARDANO_INIT_RUN_INTEGRATION=1
+and select it with `pytest -m integration`.
 """
 
 import os
 import time
+from urllib.parse import urlsplit
 
 import pytest
 from dotenv import dotenv_values
@@ -27,7 +28,18 @@ from giftcard.env import (
     wallet_from_mnemonic,
 )
 
-pytestmark = pytest.mark.integration
+RUN_INTEGRATION = os.environ.get("CARDANO_INIT_RUN_INTEGRATION", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        not RUN_INTEGRATION,
+        reason="set CARDANO_INIT_RUN_INTEGRATION=1 to run against a local devnet",
+    ),
+]
 
 # A throwaway devnet mnemonic, funded from the faucet. Never a real seed.
 MNEMONIC = "test " * 23 + "sauce"
@@ -48,6 +60,19 @@ def _url(settings, key, default=""):
     return (settings.get(key) or default).strip().rstrip("/")
 
 
+def _enabled(settings, key):
+    return (settings.get(key) or "").strip().lower() in {"1", "true", "yes"}
+
+
+def _is_loopback(url):
+    parsed = urlsplit(url)
+    return parsed.scheme in {"http", "https"} and parsed.hostname in {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    }
+
+
 @pytest.fixture(scope="module")
 def settings():
     """The dotenv files under the real environment, leaving `os.environ` untouched."""
@@ -58,25 +83,45 @@ def settings():
     return merged
 
 
-# Under CARDANO_INIT_REQUIRE_DEVNET, a live devnet with no blueprint is a real
-# breakage. The top-level `just test` also runs this suite with no devnet first;
-# that skip is expected.
+# When the devnet test runner requires integration coverage, missing setup is a
+# failure rather than a successful skip.
 def test_blueprint_is_built_when_a_devnet_is_required(settings):
-    if not _url(settings, "CARDANO_INIT_REQUIRE_DEVNET") or not _url(settings, "INDEXER_URL"):
+    require_devnet = _enabled(settings, "CARDANO_INIT_REQUIRE_DEVNET")
+    indexer_url = _url(settings, "INDEXER_URL")
+    if not indexer_url:
+        if require_devnet:
+            pytest.fail("CARDANO_INIT_REQUIRE_DEVNET is set but INDEXER_URL is missing.")
         pytest.skip("no devnet is live")
-    assert has_blueprint(), "Devnet is live but no blueprint: build the on-chain component first."
+    if not _is_loopback(indexer_url):
+        pytest.fail("Off-chain integration tests are restricted to a local devnet.")
+    if not has_blueprint():
+        if require_devnet:
+            pytest.fail("Devnet is live but no blueprint: build the on-chain component first.")
+        pytest.skip("needs a built blueprint")
 
 
 @pytest.fixture(scope="module")
 def devnet(settings):
     indexer_url = _url(settings, "INDEXER_URL")
-    if not indexer_url or not has_blueprint():
+    require_devnet = _enabled(settings, "CARDANO_INIT_REQUIRE_DEVNET")
+    if not indexer_url:
+        if require_devnet:
+            pytest.fail("CARDANO_INIT_REQUIRE_DEVNET is set but INDEXER_URL is missing.")
         pytest.skip("needs a devnet (INDEXER_URL) and a built blueprint")
+    if not _is_loopback(indexer_url):
+        pytest.fail("Off-chain integration tests are restricted to a local devnet.")
+    if not has_blueprint():
+        if require_devnet:
+            pytest.fail("Devnet is live but no blueprint: build the on-chain component first.")
+        pytest.skip("needs a built blueprint")
+    yaci_admin_url = _url(settings, "YACI_ADMIN_URL", "http://localhost:10000")
+    if not _is_loopback(yaci_admin_url):
+        pytest.fail("The Yaci faucet endpoint must use a loopback address.")
     env = GiftCardEnv(
         network="preprod",
         mnemonic=MNEMONIC,
         indexer_url=indexer_url,
-        yaci_admin_url=_url(settings, "YACI_ADMIN_URL", "http://localhost:10000"),
+        yaci_admin_url=yaci_admin_url,
     )
     context = create_context(env)
     wallet = wallet_from_mnemonic(MNEMONIC, env.cardano_network)

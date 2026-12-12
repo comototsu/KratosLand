@@ -4,9 +4,8 @@
 # serving, runs the integration test against it, then ALWAYS tears it down —
 # the whole round-trip from a single `just test`, with no `just dev` first.
 #
-# Degrades gracefully when yaci-devkit is not installed, so CI without it (and
-# the per-tool build/test smoke gate) stays green: the integration test then
-# runs with no devnet and skips itself.
+# Degrades gracefully when yaci-devkit is not installed, without probing an
+# arbitrary INDEXER_URL inherited from the environment.
 #
 # Set CARDANO_INIT_REQUIRE_DEVNET=1 to turn every graceful skip into a hard
 # failure. The end-to-end CI smoke test uses this so a green run proves the
@@ -18,21 +17,34 @@ set -eu
 
 API_URL="http://localhost:8080/api/v1/"
 LOG=".yaci-devnet.log"
-# Written by the npm `yaci-devkit` wrapper; a later `yaci-devkit` run kills the
-# PID it names.
 YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
+LOCK_DIR=".yaci-devnet-test.lock"
+CARDANO_INIT_REQUIRED="${CARDANO_INIT_REQUIRE_DEVNET:-}"
 
 if ! command -v yaci-devkit >/dev/null 2>&1; then
-  if [ -n "${CARDANO_INIT_REQUIRE_DEVNET:-}" ]; then
-    echo "✗ yaci-devkit is not installed, but CARDANO_INIT_REQUIRE_DEVNET is set."
-    echo "  Install it: npm install -g @bloxbean/yaci-devkit"
-    exit 1
-  fi
-  echo "• yaci-devkit not installed — running the test without a devnet (it will skip)."
-  echo "  Install it for the full integration test:"
-  echo "  npm install -g @bloxbean/yaci-devkit"
-  exec node integration.test.mjs
+  case "$CARDANO_INIT_REQUIRED" in
+    1|true|True|TRUE|yes|Yes|YES)
+      echo "✗ yaci-devkit is not installed, but CARDANO_INIT_REQUIRE_DEVNET is set."
+      echo "  Install it: npm install -g @bloxbean/yaci-devkit"
+      exit 1
+      ;;
+    *)
+      echo "• yaci-devkit not installed — skipping the local integration test."
+      exit 0
+      ;;
+  esac
 fi
+
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  echo "Another ephemeral devnet test is running (or left $LOCK_DIR behind)."
+  exit 1
+fi
+trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+if [ -f "$YACI_PIDFILE" ]; then
+  echo "Yaci's global PID file exists; inspect/stop that instance before testing."
+  exit 1
+fi
+node scripts/check-devnet-ports.mjs
 
 DEVNET_PID=""
 
@@ -53,27 +65,15 @@ process_tree() {
     }'
 }
 
-# Stop the whole devnet. The npm CLI has no `down` command, and killing just
-# the `yaci-devkit` wrapper orphans the `yaci-cli` it spawned, which keeps
-# running (and restarts the node it supervises). The devnet normally runs in
-# its own process group (see below): the wrapper, yaci-cli and every component
-# (cardano-node, submit-api, ogmios, yaci-store). Signal the group, give it
-# 15s to shut down, then force it. Without a group of its own, fall back to
-# the process trees under the wrapper and under yaci-cli (found via its PID
-# file, as a Ctrl-C may already have killed the wrapper and orphaned it).
-# Upstream: https://github.com/bloxbean/yaci-devkit/issues/220
+# Stop only processes started by this test invocation. Never follow or delete
+# Yaci's global PID file: it may belong to another devnet or process.
 stop_devnet() {
   [ -n "$DEVNET_PID" ] || return 0
   if kill -0 "-$DEVNET_PID" 2>/dev/null; then
     set -- "-$DEVNET_PID"
   else
-    cli_pid=""
-    if [ -f "$YACI_PIDFILE" ]; then
-      cli_pid="$(cat "$YACI_PIDFILE")"
-      ps -p "$cli_pid" -o comm= 2>/dev/null | grep -q yaci-cli || cli_pid=""
-    fi
-    # shellcheck disable=SC2046 # one PID per word
-    set -- $(process_tree "$DEVNET_PID") ${cli_pid:+$(process_tree "$cli_pid")}
+    # shellcheck disable=SC2046 # process_tree returns one PID per word
+    set -- $(process_tree "$DEVNET_PID")
   fi
   [ "$#" -gt 0 ] || return 0
   kill -TERM "$@" 2>/dev/null || true
@@ -83,12 +83,6 @@ stop_devnet() {
     waited=$((waited + 1))
   done
   kill -KILL "$@" 2>/dev/null || true
-  # The wrapper removes its PID file only when yaci-cli exits cleanly. A stale
-  # one would make the next `yaci-devkit` run kill whatever process reuses
-  # that PID.
-  if [ -f "$YACI_PIDFILE" ] && ! kill -0 "$(cat "$YACI_PIDFILE")" 2>/dev/null; then
-    rm -f "$YACI_PIDFILE"
-  fi
 }
 
 # The exit status: the script's own, or the signal's 128+n (a trap's `$?` is
@@ -102,6 +96,7 @@ teardown() {
   fi
   echo "Tearing down the ephemeral devnet ..."
   stop_devnet
+  rmdir "$LOCK_DIR" 2>/dev/null || true
   exit "$status"
 }
 trap teardown EXIT
@@ -181,16 +176,17 @@ const probe = async () => {
 probe();
 " || { echo "✗ Devnet did not become ready."; exit 1; }
 
-# Devnet is up. Point the test at it explicitly (overrides ../.env) and run the
-# standalone smoke test.
-INDEXER_URL="$API_URL" node integration.test.mjs
+# Devnet is up. Point the test at this instance explicitly and run the smoke
+# test; do not inherit an endpoint from ../.env.
+CARDANO_INIT_REQUIRE_DEVNET=1 INDEXER_URL="$API_URL" node integration.test.mjs
 
-# Run any off-chain or fullstack component's suite against this devnet too. Its
-# integration tests pick up INDEXER_URL and self-skip when no devnet is set.
-for component in off-chain protocol; do
-  if [ -f "../$component/Justfile" ]; then
-    echo "Running $component integration tests against the devnet ..."
+# The off-chain round-trip needs the generated blueprint; keep the devnet
+# component independently testable before an on-chain build has produced it.
+if [ -f "../blueprint/plutus.json" ] && [ -f "../off-chain/Justfile" ]; then
+  echo "Running off-chain integration tests against this local devnet ..."
+  CARDANO_INIT_RUN_INTEGRATION=1 CARDANO_INIT_REQUIRE_DEVNET=1 \
     INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
-      just -f "../$component/Justfile" test
-  fi
-done
+    just -f "../off-chain/Justfile" test
+else
+  echo "No built blueprint; skipping off-chain transaction integration."
+fi

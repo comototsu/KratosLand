@@ -17,12 +17,12 @@ status:
 # to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
 # .env.example.
 create token lovelace:
-    @uv run giftcard create {{token}} {{lovelace}}
+    @uv run giftcard create {{quote(token)}} {{quote(lovelace)}}
 
 # Redeem the gift card locked at redeem script address <address> (printed by
 # `just create`).
 redeem address:
-    @uv run giftcard redeem {{address}}
+    @uv run giftcard redeem {{quote(address)}}
 
 clean:
     @rm -rf .venv .pytest_cache build src/*.egg-info

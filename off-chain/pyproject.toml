@@ -29,6 +29,6 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = "--strict-markers"
 markers = [
-  "integration: round trips against a live devnet; they skip when none is configured",
+  "integration: round trips against a local devnet; require CARDANO_INIT_RUN_INTEGRATION=1",
   "needs_blueprint: reads the on-chain blueprint; skips until it is built",
 ]

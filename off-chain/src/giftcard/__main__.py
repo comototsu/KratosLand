@@ -13,7 +13,14 @@ from .contract import (
     is_collateral_shortage,
     load_validators,
 )
-from .env import ConfigError, create_context, load_env, topup_on_devnet, wallet_from_mnemonic
+from .env import (
+    ConfigError,
+    ProviderNetworkError,
+    create_context,
+    load_env,
+    topup_on_devnet,
+    wallet_from_mnemonic,
+)
 
 T = TypeVar("T")
 
@@ -52,6 +59,9 @@ def status() -> None:
         for key in error.missing:
             print(f"  - {key}")
         return
+    except ProviderNetworkError as error:
+        print(f"Configuration error: {error}")
+        return
     print("Environment ready. Run a transaction:")
     print("  just create <tokenName> <lovelace>")
     print("  just redeem <redeemAddress>")
@@ -62,10 +72,14 @@ def _require_env():
         raise SystemExit(NO_BLUEPRINT)
     try:
         env = load_env()
-    except ConfigError as error:
+    except (ConfigError, ProviderNetworkError) as error:
         raise SystemExit(f"{error}. See .env.example.")
     wallet = wallet_from_mnemonic(env.mnemonic, env.cardano_network)
-    return env, GiftCardContract(create_context(env)), wallet
+    try:
+        context = create_context(env)
+    except RuntimeError as error:
+        raise SystemExit(str(error))
+    return env, GiftCardContract(context), wallet
 
 
 def create(token_name: str, lovelace: int) -> None:

@@ -2,9 +2,10 @@
 
 import os
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 from blockfrost import BlockFrostApi
@@ -39,20 +40,44 @@ class ConfigError(Exception):
         self.missing = missing
 
 
+class ProviderNetworkError(ValueError):
+    """The selected network conflicts with an identifiable provider endpoint."""
+
+
+def _validate_indexer_network(url: str, network: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ProviderNetworkError("INDEXER_URL must be an absolute HTTP(S) URL.")
+
+    endpoint_networks = {
+        label.removeprefix("cardano-")
+        for label in parsed.hostname.lower().split(".")
+        if label.startswith("cardano-") and label.removeprefix("cardano-") in NETWORKS
+    }
+    if len(endpoint_networks) > 1:
+        raise ProviderNetworkError("INDEXER_URL identifies more than one Cardano network.")
+    if endpoint_networks:
+        endpoint_network = endpoint_networks.pop()
+        if endpoint_network != network:
+            raise ProviderNetworkError(
+                f"INDEXER_URL targets {endpoint_network}, but CARDANO_NETWORK is {network}."
+            )
+
+
 @dataclass(frozen=True)
 class GiftCardEnv:
     """How to reach the chain, decided by the shared ../.env connection seam.
 
-    `indexer_url` set means a local Blockfrost-compatible API; otherwise
-    Demeter's Blockfrost-compatible API, which needs `demeter_api_key`.
+    `indexer_url` set means use that Blockfrost-compatible endpoint; otherwise
+    construct Demeter's endpoint from `demeter_api_key`.
     `yaci_admin_url` set means that API is a Yaci devnet with a faucet.
     """
 
     network: str
-    mnemonic: str
-    indexer_url: str = ""
-    yaci_admin_url: str = ""
-    demeter_api_key: str = ""
+    mnemonic: str = field(repr=False)
+    indexer_url: str = field(default="", repr=False)
+    yaci_admin_url: str = field(default="", repr=False)
+    demeter_api_key: str = field(default="", repr=False)
 
     @property
     def cardano_network(self) -> Network:
@@ -84,6 +109,8 @@ def load_env(files: Iterable[Path] = DEFAULT_ENV_FILES) -> GiftCardEnv:
         missing.append("MNEMONIC")
     if missing:
         raise ConfigError(missing)
+    if indexer_url and network in NETWORKS:
+        _validate_indexer_network(indexer_url, network)
 
     return GiftCardEnv(
         network=network,
@@ -120,12 +147,19 @@ class LocalBlockfrostContext(BlockFrostChainContext):
 
 def create_context(env: GiftCardEnv) -> ChainContext:
     url = env.indexer_url or demeter_url(env.network, env.demeter_api_key)
-    return LocalBlockfrostContext(url, env.cardano_network)
+    try:
+        return LocalBlockfrostContext(url, env.cardano_network)
+    except Exception as error:
+        message = str(error)
+        for secret in (url, env.demeter_api_key):
+            if secret:
+                message = message.replace(secret, "[REDACTED]")
+        raise RuntimeError(f"Could not initialize the Cardano provider: {message}") from None
 
 
 @dataclass(frozen=True)
 class Wallet:
-    signing_key: ExtendedSigningKey
+    signing_key: ExtendedSigningKey = field(repr=False)
     address: Address
 
 

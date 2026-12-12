@@ -12,6 +12,9 @@ node_modules/
 
 # Local devnet runtime data
 devnet/.yaci-devnet.log
+devnet/.yaci-devnet.pid
+devnet/.yaci-devnet-test.lock/
+devnet/.yaci-env-owner
 devnet/logs/
 devnet/yaci-cli.history
 

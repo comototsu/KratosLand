@@ -8,6 +8,7 @@ from pycardano import Address, Network
 
 from giftcard.env import (
     ConfigError,
+    GiftCardEnv,
     LocalBlockfrostContext,
     demeter_url,
     load_env,
@@ -37,6 +38,34 @@ def test_demeter_url_puts_the_key_in_the_hostname():
         demeter_url("preprod", "key123")
         == "https://key123.cardano-preprod.blockfrost-m1.demeter.run/api/v0"
     )
+
+
+def test_secret_values_are_omitted_from_representations(mnemonic):
+    secret_key = "demeter-secret-key"
+    env = GiftCardEnv(
+        network="preprod",
+        mnemonic=mnemonic,
+        indexer_url=f"https://{secret_key}.cardano-preprod.example/api",
+        demeter_api_key=secret_key,
+    )
+    wallet = wallet_from_mnemonic(mnemonic, Network.TESTNET)
+
+    assert mnemonic not in repr(env)
+    assert secret_key not in repr(env)
+    assert mnemonic not in repr(wallet)
+    assert "ExtendedSigningKey" not in repr(wallet)
+
+
+def test_demeter_endpoint_network_must_match_configuration(monkeypatch, mnemonic):
+    monkeypatch.setenv("MNEMONIC", mnemonic)
+    monkeypatch.setenv("CARDANO_NETWORK", "preview")
+    monkeypatch.setenv(
+        "INDEXER_URL", "https://project.cardano-preprod.blockfrost-m1.demeter.run/api/v0"
+    )
+    monkeypatch.delenv("DEMETER_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="preprod.*preview"):
+        load_env(files=[])
 
 
 @pytest.fixture

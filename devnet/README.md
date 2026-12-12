@@ -13,15 +13,16 @@ It is a development/testing tool, never deployed, which is why it fills the
 
 | Command | What it does |
 |---|---|
-| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
-| `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
-| `just clean` | Stop the devnet and clear the connection details from `../.env`. |
+| `just test` | **Self-contained.** Spins up a throwaway devnet, runs the local smoke test, then tears it down. If `yaci-devkit` isn't installed, it skips without probing a configured provider. |
+| `just dev` | Start an isolated **persistent** devnet, wait for the indexer, then write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
+| `just clean` | Stop only the process group recorded by this component and clear matching Yaci-managed connection values from `../.env`. |
 | `just build` | No-op (a devnet has nothing to build). |
 
 `just test` drives the devnet lifecycle in `scripts/devnet-test.sh` (start →
 wait until the chain is advancing and the faucet can fund an address → run
-`integration.test.mjs` → always tear down). `just dev` is only for interactive
-work where you want a devnet to stay up.
+`integration.test.mjs` → always tear down). It refuses ports already in use
+and leaves Yaci's global PID file untouched. `just dev` is for interactive work
+where you want a devnet to stay up.
 
 ## How off-chain connects to it
 
@@ -33,12 +34,11 @@ INDEXER_PORT=8080
 YACI_ADMIN_URL=http://localhost:10000
 ```
 
-Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
-devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider (Demeter's Blockfrost-compatible API). Nothing about the off-chain code is
-Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
-interface contract's connection seam, owned by whichever component provisions a
-local endpoint.
+The off-chain PyCardano component reads `INDEXER_URL` and uses this local
+Blockfrost-compatible endpoint when it is set; otherwise it can use the
+configured Demeter Blockfrost endpoint. It also reads `YACI_ADMIN_URL` only for
+the local devnet faucet. This is the shared connection seam: consumers react to
+the configured values rather than importing Yaci-specific code.
 
 ## Installing Yaci DevKit
 
@@ -48,9 +48,9 @@ local endpoint.
 npm install -g @bloxbean/yaci-devkit
 ```
 
-Prefer the Docker distribution? Download it and replace the last line of the
-`dev` recipe with the devkit directory's `./bin/devkit.sh start`. See the
-[DevKit docs](https://devkit.yaci.xyz/introduction) for both paths.
+The project scripts expect the npm-distributed `yaci-devkit` command and an
+isolated process group (`setsid` on Linux). See the [DevKit docs](https://devkit.yaci.xyz/introduction)
+for other installation options; adapting the lifecycle scripts may be needed.
 
 ## Funding test wallets
 
@@ -60,12 +60,11 @@ Inside the running devnet shell you can top up any address:
 devnet:default> topup addr_test1... 1000
 ```
 
-or fund programmatically from off-chain via the admin API at `YACI_ADMIN_URL`
-(MeshJS: `await provider.addressTopup(address, lovelace)`).
+or fund programmatically from off-chain via the admin API at `YACI_ADMIN_URL`.
 
 ## Extending the test
 
-`integration.test.mjs` is dependency-free (Node's built-in `fetch`). It checks
-that the devnet serves protocol parameters and that the on-chain blueprint (if
-built) loads. Grow it into real deploy/spend round-trips as your protocol takes
-shape — add a `package.json` and a richer test runner if you outgrow plain Node.
+`integration.test.mjs` is dependency-free (Node's built-in `fetch`) and refuses
+non-loopback endpoints. It checks that the devnet serves a latest block and
+that the on-chain blueprint (if built) loads. The off-chain transaction
+round-trip is run only when the blueprint is available.

@@ -357,6 +357,11 @@ def make_handler(store: AgroYieldStore, web_dir: Path | None = None) -> type[Bas
                     scenario, created = store.create_demo_hackathon_scenario(body.get("project_id"))
                     self._json({"scenario": scenario, "created": created}, HTTPStatus.CREATED if created else HTTPStatus.OK)
                     return
+                demo_cost_match = re.fullmatch(r"/api/scenarios/([a-f0-9]{32})/demo-costs", self.path)
+                if demo_cost_match:
+                    result = store.reset_demo_economic_inputs(demo_cost_match.group(1))
+                    self._json(result)
+                    return
                 if self.path == "/api/tokenization/config":
                     project_id = body.get("project_id")
                     scenario_id = body.get("scenario_id")

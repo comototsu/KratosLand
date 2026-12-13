@@ -252,13 +252,19 @@ def test_sensitivity_returns_independent_valid_cases():
     assert [row["case"] for row in rows] == [
         "Actual",
         "Producción por árbol −20%",
+        "Producción por árbol +20%",
         "Costo de recolección +20%",
+        "Precio harina −15%",
         "Precio harina +15%",
         "Disponibilidad de planta 60%",
         "Mecanización +20 puntos",
+        "Logística +20%",
     ]
     assert rows[1]["production_kg"] == pytest.approx(rows[0]["production_kg"] * 0.8)
-    assert rows[2]["collected_tonnes"] == pytest.approx(rows[0]["collected_tonnes"])
+    assert rows[3]["collected_tonnes"] == pytest.approx(rows[0]["collected_tonnes"])
+    assert rows[-1]["cost_breakdown"]["transport"] == pytest.approx(
+        rows[0]["cost_breakdown"]["transport"] * 1.2
+    )
     assert len(default_scenarios()) == 3
 
 
@@ -273,13 +279,10 @@ def test_sensitivity_exposes_inputs_and_collection_cost_scope():
     )
 
     rows = sensitivity(parameters)
-    actual, lower_availability, more_mechanized = rows[0], rows[4], rows[5]
+    actual = rows[0]
+    more_mechanized = next(row for row in rows if row["case"] == "Mecanización +20 puntos")
 
-    assert lower_availability["applied_parameters"]["machine_availability_pct"] == 60
-    assert lower_availability["parameter_changes"]["machine_availability_pct"] == 0
-    assert lower_availability["production_detail"]["processable_tonnes"] == pytest.approx(
-        actual["production_detail"]["processable_tonnes"]
-    )
+    assert not any(row["case"] == "Disponibilidad de planta 60%" for row in rows)
     assert more_mechanized["applied_parameters"]["manual_collection_pct"] == 45
     assert more_mechanized["applied_parameters"]["mechanized_collection_pct"] == 55
     assert more_mechanized["production_detail"]["manual_collection_tonnes"] == pytest.approx(452.2 * 0.45)
@@ -301,8 +304,9 @@ def test_availability_sensitivity_reduces_processed_volume_when_it_is_a_bottlene
     rows = sensitivity(parameters)
 
     assert rows[0]["production_detail"]["processable_tonnes"] == pytest.approx(452.2)
-    assert rows[4]["production_detail"]["processable_tonnes"] == pytest.approx(432)
-    assert rows[4]["flour_kg"] < rows[0]["flour_kg"]
+    reduced_availability = next(row for row in rows if row["case"] == "Disponibilidad de planta 60%")
+    assert reduced_availability["production_detail"]["processable_tonnes"] == pytest.approx(432)
+    assert reduced_availability["flour_kg"] < rows[0]["flour_kg"]
 
 
 def test_conservative_financial_anomaly_reconstructs_without_adjusting_inputs():
@@ -822,10 +826,10 @@ def test_collection_tariff_units_are_converted_once_and_traced():
     assert per_tonne["production"]["collected_kg"] == pytest.approx(452_200)
     assert per_tonne["financial"]["collection_cost_trace"]["normalized_rate_per_kg"] == pytest.approx(0.045)
     assert per_tonne["financial"]["harvest_cost_ars_year"] == pytest.approx(20_349)
-    sensitivity_t = next(row for row in sensitivity(parameters) if row["case"] == "Costo de recolección +20%")
+    sensitivity_t = next(row for row in sensitivity(parameters) if row["case"] == "Recolección 700 t")
     assert sensitivity_t["collection_cost_trace"]["input_unit"] == "project_currency/t"
-    assert sensitivity_t["collection_cost_trace"]["normalized_rate_per_kg"] == pytest.approx(0.054)
-    assert sensitivity_t["cost_breakdown"]["harvest"] == pytest.approx(24_418.8)
+    assert sensitivity_t["collection_cost_trace"]["normalized_rate_per_kg"] == pytest.approx(0.7)
+    assert sensitivity_t["cost_breakdown"]["harvest"] == pytest.approx(316_540)
 
     parameters["collection_cost_unit"] = "kg"
     per_kg = simulate(parameters)
@@ -875,6 +879,80 @@ def test_demo_hackathon_is_an_independent_idempotent_copy_with_canonical_prices(
     assert len([item for item in store.state()["scenarios"] if item["name"] == "Demo Hackathon"]) == 1
 
 
+def test_demo_hackathon_seeds_explicit_collection_rate_and_unvalidated_cost_defaults(tmp_path):
+    store = AgroYieldStore(tmp_path / "demo-costs.json")
+    project_id = store.state()["projects"][0]["id"]
+    historical = {
+        item["id"]: copy.deepcopy(item["parameters"])
+        for item in store.state()["scenarios"]
+    }
+
+    demo, created = store.create_demo_hackathon_scenario(project_id)
+    assert created is True
+    assert demo["parameters"]["harvest_cost_ars_per_kg"] == 450
+    assert demo["parameters"]["collection_cost_unit"] == "t"
+    assert demo["parameters"]["manual_collection_pct"] == 100
+    assert demo["parameters"]["mechanized_collection_pct"] == 0
+    assert demo["parameters"]["personnel_cost_ars_year"] == DEFAULT_PARAMETERS["personnel_cost_ars_year"]
+    assert demo["parameters"]["capex_ars"] == DEFAULT_PARAMETERS["capex_ars"]
+    for item in store.state()["scenarios"]:
+        if item["id"] in historical:
+            assert item["parameters"] == historical[item["id"]]
+
+    parameters = copy.deepcopy(demo["parameters"])
+    parameters.update({
+        "area_ha": 500,
+        "yield_per_tree_kg_year": 6.8,
+        "collection_efficiency_pct": 70,
+        "machine_availability_pct": 60,
+    })
+    result = simulate(parameters)
+    assert result["production"]["collected_kg"] == pytest.approx(452_200)
+    assert result["financial"]["harvest_cost_ars_year"] == pytest.approx(203_490)
+    assert result["financial"]["collection_cost_trace"]["normalized_rate_per_kg"] == pytest.approx(0.45)
+    assert result["financial"]["collection_cost_trace"]["formula"] == "toneladas recolectadas × tarifa por tonelada"
+
+    cases = {row["case"]: row for row in sensitivity(parameters)}
+    assert cases["Recolección 300 t"]["cost_breakdown"]["harvest"] == pytest.approx(135_660)
+    assert cases["Recolección 450 t"]["cost_breakdown"]["harvest"] == pytest.approx(203_490)
+    assert cases["Recolección 700 t"]["cost_breakdown"]["harvest"] == pytest.approx(316_540)
+    assert cases["Recolección 300 t"]["ebitda_ars"] > cases["Recolección 700 t"]["ebitda_ars"]
+
+
+def test_existing_demo_cost_reset_is_explicit_audited_and_preserves_non_cost_inputs(tmp_path):
+    store = AgroYieldStore(tmp_path / "demo-reset.json")
+    project_id = store.state()["projects"][0]["id"]
+    demo, _ = store.create_demo_hackathon_scenario(project_id)
+    altered = copy.deepcopy(demo["parameters"])
+    altered.update({
+        "yield_per_tree_kg_year": 7.25,
+        "harvest_cost_ars_per_kg": 45,
+        "collection_cost_unit": "kg",
+        "personnel_cost_ars_year": 22_000_000,
+        "capex_ars": 120_000_000,
+    })
+    store.update_scenario(demo["id"], demo["name"], altered, demo["commercial_profile"])
+    historical_before = {
+        item["id"]: copy.deepcopy(item["parameters"])
+        for item in store.state()["scenarios"] if item["id"] != demo["id"]
+    }
+
+    reset = store.reset_demo_economic_inputs(demo["id"])
+    updated = reset["scenario"]
+    assert reset["migration"]["before"]["harvest_cost_ars_per_kg"] == 45
+    assert reset["migration"]["after"]["harvest_cost_ars_per_kg"] == 450
+    assert updated["parameters"]["collection_cost_unit"] == "t"
+    assert updated["parameters"]["personnel_cost_ars_year"] == DEFAULT_PARAMETERS["personnel_cost_ars_year"]
+    assert updated["parameters"]["capex_ars"] == DEFAULT_PARAMETERS["capex_ars"]
+    assert updated["parameters"]["yield_per_tree_kg_year"] == 7.25
+    assert len(updated["economic_migration_history"]) == 1
+    assert {
+        item["id"]: item["parameters"]
+        for item in store.state()["scenarios"] if item["id"] != demo["id"]
+    } == historical_before
+    assert store.reset_demo_economic_inputs(demo["id"])["migration"] is None
+
+
 def test_legacy_collection_unit_stays_unset_when_other_fields_are_edited(tmp_path):
     store = AgroYieldStore(tmp_path / "legacy-state.json")
     base = next(item for item in store._data["scenarios"] if item["name"] == "Base")
@@ -887,7 +965,7 @@ def test_legacy_collection_unit_stays_unset_when_other_fields_are_edited(tmp_pat
     assert updated["parameters"]["harvest_cost_ars_per_kg"] == parameters["harvest_cost_ars_per_kg"]
 
 
-def test_demo_copy_keeps_legacy_collection_unit_pending_until_explicit_choice(tmp_path):
+def test_demo_copy_uses_new_rate_without_reinterpreting_legacy_source(tmp_path):
     store = AgroYieldStore(tmp_path / "demo-legacy-unit.json")
     project_id = store.state()["projects"][0]["id"]
     base = next(item for item in store._data["scenarios"] if item["project_id"] == project_id and item["name"] == "Base")
@@ -895,16 +973,10 @@ def test_demo_copy_keeps_legacy_collection_unit_pending_until_explicit_choice(tm
     base["parameters"]["harvest_cost_ars_per_kg"] = 45
 
     demo, _ = store.create_demo_hackathon_scenario(project_id)
-    assert "collection_cost_unit" not in demo["parameters"]
-    assert simulate(demo["parameters"])["financial"]["collection_cost_trace"]["input_unit"] == "project_currency/kg"
-
-    chosen = copy.deepcopy(demo["parameters"])
-    chosen["collection_cost_unit"] = "t"
-    store.update_scenario(demo["id"], demo["name"], chosen, demo["commercial_profile"])
-    run = store.run_scenario(demo["id"])
-    assert run["result"]["financial"]["harvest_cost_ars_year"] == pytest.approx(
-        run["result"]["production"]["collected_kg"] / 1000 * 45
-    )
+    assert demo["parameters"]["collection_cost_unit"] == "t"
+    assert demo["parameters"]["harvest_cost_ars_per_kg"] == 450
+    assert simulate(demo["parameters"])["financial"]["collection_cost_trace"]["input_unit"] == "project_currency/t"
+    assert base["parameters"]["harvest_cost_ars_per_kg"] == 45
     assert "collection_cost_unit" not in store._scenario(base["id"])["parameters"]
 
 
@@ -1096,7 +1168,7 @@ def test_http_ui_simulation_persistence_and_csv_export(tmp_path):
             assert b"Supuestos comerciales y trazabilidad" in app_js
             assert b"include_in_projection" in app_js
             assert b"Procesado (t/a\xc3\xb1o)" in app_js
-            assert b"no estima productividad, personal, combustible" in app_js
+            assert b"no hay tarifas diferenciadas" in app_js
         with request("/static/planning.js") as response:
             planning_ui = response.read()
             assert b"renderMachinery" in planning_ui
@@ -1146,12 +1218,14 @@ def test_http_ui_simulation_persistence_and_csv_export(tmp_path):
             assert result["commercial"]["market_trace"]
             assert result["commercial"]["products"]["flour"]["saleable_kg"] > 0
             sensitivity_rows = payload["sensitivity"]
-            assert sensitivity_rows[4]["applied_parameters"]["machine_availability_pct"] == 60
-            assert sensitivity_rows[4]["production_detail"]["processable_tonnes"] == pytest.approx(
+            availability_case = next(row for row in sensitivity_rows if row["case"] == "Disponibilidad de planta 60%")
+            assert availability_case["applied_parameters"]["machine_availability_pct"] == 60
+            assert availability_case["production_detail"]["processable_tonnes"] == pytest.approx(
                 result["production"]["collected_tonnes"]
             )
-            assert "no limita el volumen procesado" in sensitivity_rows[4]["note"]
-            assert sensitivity_rows[5]["mechanization_economics_modelled"] is False
+            assert "no limita el volumen procesado" in availability_case["note"]
+            mechanization_case = next(row for row in sensitivity_rows if row["case"] == "Mecanización +20 puntos")
+            assert mechanization_case["mechanization_economics_modelled"] is False
 
         with request(f"/api/scenarios/{scenario['id']}/run", "POST", {}) as response:
             run = json.loads(response.read())["run"]
@@ -1216,9 +1290,19 @@ def test_http_demo_hackathon_and_tokenization_configuration_routes(tmp_path):
             demo = json.loads(response.read())["scenario"]
         assert demo["name"] == "Demo Hackathon"
         assert demo["id"] not in historical_ids
+        assert demo["parameters"]["harvest_cost_ars_per_kg"] == 450
+        assert demo["parameters"]["collection_cost_unit"] == "t"
         with request("/api/scenarios/demo-hackathon", "POST", {"project_id": project["id"]}) as response:
             assert response.status == 200
             assert json.loads(response.read())["scenario"]["id"] == demo["id"]
+        changed_demo = copy.deepcopy(demo["parameters"])
+        changed_demo["harvest_cost_ars_per_kg"] = 45
+        changed_demo["collection_cost_unit"] = "kg"
+        store.update_scenario(demo["id"], demo["name"], changed_demo, demo["commercial_profile"])
+        with request(f"/api/scenarios/{demo['id']}/demo-costs", "POST", {}) as response:
+            reset = json.loads(response.read())
+            assert reset["scenario"]["parameters"]["harvest_cost_ars_per_kg"] == 450
+            assert reset["migration"]["before"]["harvest_cost_ars_per_kg"] == 45
 
         token_config = {
             "name": "Pipanaco AgroToken", "symbol": "PIPA", "total_supply_tokens": 20_000,

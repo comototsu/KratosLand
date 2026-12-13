@@ -36,6 +36,21 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _demo_economic_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
+    demo = copy.deepcopy(parameters)
+    for key in (
+        "personnel_cost_ars_year", "energy_cost_ars_year", "fuel_cost_ars_year",
+        "maintenance_cost_ars_year", "transport_cost_ars_year", "inputs_cost_ars_year",
+        "other_cost_ars_year", "capex_ars", "working_capital_ars",
+    ):
+        demo[key] = DEFAULT_PARAMETERS[key]
+    demo["harvest_cost_ars_per_kg"] = 450
+    demo["collection_cost_unit"] = "t"
+    demo["manual_collection_pct"] = 100
+    demo["mechanized_collection_pct"] = 0
+    return validate_parameters(demo)
+
+
 def default_data() -> dict[str, Any]:
     project_id = _id()
     project = {
@@ -491,10 +506,7 @@ class AgroYieldStore:
                 source = next((item for item in self._data["scenarios"] if item["project_id"] == project_id), None)
             if source is None:
                 raise ValueError("El proyecto no tiene un escenario para copiar.")
-            parameters = copy.deepcopy(source["parameters"])
-            parameters = validate_parameters(parameters)
-            if "collection_cost_unit" not in source["parameters"]:
-                parameters.pop("collection_cost_unit", None)
+            parameters = _demo_economic_parameters(source["parameters"])
             scenario = {
                 "id": _id(), "project_id": project_id, "name": "Demo Hackathon",
                 "parameters": parameters,
@@ -504,6 +516,35 @@ class AgroYieldStore:
             self._data["scenarios"].append(scenario)
             self._commit()
             return copy.deepcopy(scenario), True
+
+    def reset_demo_economic_inputs(self, scenario_id: str) -> dict[str, Any]:
+        """Apply explicit Demo assumptions and retain a before/after audit record."""
+        with self._lock:
+            scenario = self._scenario(scenario_id)
+            if scenario["name"] != "Demo Hackathon":
+                raise ValueError("Los supuestos económicos solo se pueden restablecer en Demo Hackathon.")
+            before_parameters = scenario["parameters"]
+            after_parameters = _demo_economic_parameters(before_parameters)
+            changed_keys = {
+                key for key in set(before_parameters) | set(after_parameters)
+                if before_parameters.get(key) != after_parameters.get(key)
+            }
+            migration = None
+            if changed_keys:
+                migration = {
+                    "id": _id(),
+                    "applied_at": _now(),
+                    "reason": "Aplicación explícita de supuestos iniciales de Demo Hackathon",
+                    "before": {key: copy.deepcopy(before_parameters.get(key)) for key in sorted(changed_keys)},
+                    "after": {key: copy.deepcopy(after_parameters.get(key)) for key in sorted(changed_keys)},
+                }
+                history = scenario.setdefault("economic_migration_history", [])
+                history.append(migration)
+                scenario["economic_migration_history"] = history[-10:]
+                scenario["parameters"] = after_parameters
+                scenario["updated_at"] = _now()
+                self._commit()
+            return {"scenario": copy.deepcopy(scenario), "migration": copy.deepcopy(migration)}
 
     def tokenization_state(self, project_id: str) -> dict[str, Any]:
         with self._lock:

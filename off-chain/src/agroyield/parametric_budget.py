@@ -58,7 +58,12 @@ def default_cost_model() -> dict[str, Any]:
             "cost_usd_per_day": None,
             "crew_count": None,
             "productivity_t_per_worker_day": None,
+            "hours_per_worker_day": None,
+            "unproductive_time_pct": None,
+            "productivity_kg_per_worker_hour": None,
             "daily_cost_usd_per_worker": None,
+            "tools_cost_usd_per_worker_day": None,
+            "supervision_pct": None,
             "manual_share_pct": None,
             "mechanized_share_pct": None,
             "mechanized_cost_usd_per_tonne": None,
@@ -221,7 +226,12 @@ def validate_cost_model(value: Any) -> dict[str, Any]:
         ("cost_usd_per_tonne", "USD/t", 1_000_000_000), ("cost_usd_per_day", "USD/jornada", 1_000_000_000),
         ("crew_count", "cantidad de recolectores", 100_000),
         ("productivity_t_per_worker_day", "rendimiento t/persona/jornada", 1_000_000),
+        ("hours_per_worker_day", "horas programadas por persona/jornada", 24),
+        ("unproductive_time_pct", "tiempo improductivo (%)", 99.99),
+        ("productivity_kg_per_worker_hour", "rendimiento kg/persona/hora", 1_000_000),
         ("daily_cost_usd_per_worker", "costo USD/persona/jornada", 1_000_000_000),
+        ("tools_cost_usd_per_worker_day", "herramientas USD/persona/jornada", 1_000_000_000),
+        ("supervision_pct", "supervisión sobre mano de obra (%)", 100),
         ("manual_share_pct", "recolección manual (%)", 100),
         ("mechanized_share_pct", "recolección mecanizada (%)", 100),
         ("mechanized_cost_usd_per_tonne", "servicio mecanizado USD/t", 1_000_000_000),
@@ -234,6 +244,15 @@ def validate_cost_model(value: Any) -> dict[str, Any]:
         raise ValueError("Recolección: ingresá los porcentajes manual y mecanizado juntos.")
     if manual is not None and not math.isclose(manual + mechanized, 100, rel_tol=0.0, abs_tol=1e-8):
         raise ValueError("Recolección: manual y mecanizada deben sumar 100%.")
+    if collection["method"] == "crew":
+        hourly_inputs = (collection["hours_per_worker_day"], collection["unproductive_time_pct"], collection["productivity_kg_per_worker_hour"])
+        has_hourly_input = any(value is not None for value in hourly_inputs)
+        if has_hourly_input and not all(value is not None for value in hourly_inputs):
+            raise ValueError("Recolección: para productividad horaria completá horas programadas, tiempo improductivo y kg/persona/hora.")
+        if has_hourly_input and collection["productivity_t_per_worker_day"] is not None:
+            raise ValueError("Recolección: elegí productividad por persona/jornada o productividad horaria, no ambas.")
+        if collection["productivity_kg_per_worker_hour"] is not None and collection["hours_per_worker_day"] * (1 - collection["unproductive_time_pct"] / 100) <= 0:
+            raise ValueError("Recolección: las horas efectivas deben ser mayores que cero.")
     if collection["method"] and manual is None:
         raise ValueError("Recolección: configurá los porcentajes manual y mecanizado.")
     model["collection"] = collection
@@ -312,6 +331,10 @@ def validate_cost_model(value: Any) -> dict[str, Any]:
     for key, unit, period in (
         ("cost_usd_per_tonne", "USD/t", "transaction"), ("cost_usd_per_day", "USD/day", "day"),
         ("daily_cost_usd_per_worker", "USD/person-day", "day"),
+        ("hours_per_worker_day", "h", "day"), ("unproductive_time_pct", "%", "day"),
+        ("productivity_kg_per_worker_hour", "kg/person-hour", "hour"),
+        ("tools_cost_usd_per_worker_day", "USD/person-day", "day"),
+        ("supervision_pct", "%", "day"),
         ("mechanized_cost_usd_per_tonne", "USD/t", "transaction"),
     ):
         check_contract_record(f"collection:{key}", collection[key], unit, period)
@@ -444,7 +467,8 @@ def _annual_costs(model: dict[str, Any], operation: dict[str, Any]) -> dict[str,
     collection_method = collection["method"]
     collection_cost = None
     collection_complete = bool(collection_method)
-    worker_days = crew_days = None
+    worker_days = crew_days = effective_hours = productivity_t_per_worker_day = None
+    manual_labor_cost = tools_cost = supervision_cost = mechanized_service_cost = None
     capacity_sufficient = None
     if collection_method == "per_tonne":
         collection_complete = collection["cost_usd_per_tonne"] is not None
@@ -461,24 +485,54 @@ def _annual_costs(model: dict[str, Any], operation: dict[str, Any]) -> dict[str,
             for role in model["personnel"]
         ):
             raise ValueError("Recolección: el costo de cuadrilla ya incluye su personal; quitá el rol de recolección duplicado de la nómina.")
-        required = ("manual_share_pct", "mechanized_share_pct", "crew_count", "productivity_t_per_worker_day", "daily_cost_usd_per_worker")
-        collection_complete = all(collection[key] is not None for key in required)
         manual_t = collected_t * collection["manual_share_pct"] / 100 if collection["manual_share_pct"] is not None else 0
         mechanized_t = collected_t * collection["mechanized_share_pct"] / 100 if collection["mechanized_share_pct"] is not None else 0
+        productivity_t_per_worker_day = collection["productivity_t_per_worker_day"]
+        if collection["productivity_kg_per_worker_hour"] is not None:
+            effective_hours = collection["hours_per_worker_day"] * (1 - collection["unproductive_time_pct"] / 100)
+            productivity_t_per_worker_day = collection["productivity_kg_per_worker_hour"] * effective_hours / 1000
+        manual_complete = manual_t == 0 or all(collection[key] is not None for key in (
+            "crew_count", "daily_cost_usd_per_worker", "tools_cost_usd_per_worker_day", "supervision_pct",
+        )) and productivity_t_per_worker_day is not None
+        mechanized_complete = mechanized_t == 0 or collection["mechanized_cost_usd_per_tonne"] is not None
+        collection_complete = manual_complete and mechanized_complete
         if collection_complete:
-            if manual_t > 0 and (collection["crew_count"] == 0 or collection["productivity_t_per_worker_day"] == 0):
+            if manual_t > 0 and (collection["crew_count"] == 0 or productivity_t_per_worker_day == 0):
                 capacity_sufficient = False
                 collection_complete = False
             else:
-                worker_days = manual_t / collection["productivity_t_per_worker_day"] if manual_t else 0.0
+                worker_days = manual_t / productivity_t_per_worker_day if manual_t else 0.0
                 crew_days = worker_days / collection["crew_count"] if collection["crew_count"] else 0.0
                 capacity_sufficient = crew_days <= operation["collection_days"]
-                if mechanized_t > 0 and collection["mechanized_cost_usd_per_tonne"] is None:
-                    collection_complete = False
-                else:
-                    collection_cost = worker_days * collection["daily_cost_usd_per_worker"] + mechanized_t * (collection["mechanized_cost_usd_per_tonne"] or 0)
+                manual_labor_cost = worker_days * (collection["daily_cost_usd_per_worker"] or 0)
+                tools_cost = worker_days * (collection["tools_cost_usd_per_worker_day"] or 0)
+                supervision_cost = manual_labor_cost * (collection["supervision_pct"] or 0) / 100
+                mechanized_service_cost = mechanized_t * (collection["mechanized_cost_usd_per_tonne"] or 0)
+                collection_cost = manual_labor_cost + tools_cost + supervision_cost + mechanized_service_cost
     else:
         collection_complete = False
+    collection_missing = []
+    if collection_method == "per_tonne" and collection["cost_usd_per_tonne"] is None:
+        collection_missing.append("tarifa USD/t recolectada")
+    elif collection_method == "per_day" and collection["cost_usd_per_day"] is None:
+        collection_missing.append("tarifa USD/jornada")
+    elif collection_method == "crew":
+        if manual_t > 0:
+            if collection["crew_count"] is None or collection["crew_count"] == 0:
+                collection_missing.append("cantidad de recolectores")
+            if productivity_t_per_worker_day is None:
+                collection_missing.append("productividad manual por jornada o por hora")
+            for key, label in (
+                ("daily_cost_usd_per_worker", "costo USD/persona/jornada"),
+                ("tools_cost_usd_per_worker_day", "herramientas USD/persona/jornada"),
+                ("supervision_pct", "porcentaje de supervisión"),
+            ):
+                if collection[key] is None:
+                    collection_missing.append(label)
+        if mechanized_t > 0 and collection["mechanized_cost_usd_per_tonne"] is None:
+            collection_missing.append("servicio mecanizado USD/t")
+    elif not collection_method:
+        collection_missing.append("método de costo")
 
     transport = model["transport"]
     transport_method = transport["method"]
@@ -567,7 +621,17 @@ def _annual_costs(model: dict[str, Any], operation: dict[str, Any]) -> dict[str,
             "distance_to_collection_km": collection["distance_to_collection_km"],
             "worker_days": worker_days,
             "crew_days_required": crew_days,
+            "hours_per_worker_day": collection["hours_per_worker_day"],
+            "unproductive_time_pct": collection["unproductive_time_pct"],
+            "effective_hours_per_worker_day": effective_hours,
+            "productivity_kg_per_worker_hour": collection["productivity_kg_per_worker_hour"],
+            "productivity_t_per_worker_day": productivity_t_per_worker_day,
+            "manual_labor_cost_usd": manual_labor_cost,
+            "tools_cost_usd": tools_cost,
+            "supervision_cost_usd": supervision_cost,
+            "mechanized_service_cost_usd": mechanized_service_cost,
             "capacity_sufficient": capacity_sufficient,
+            "missing_inputs": collection_missing,
             "opex_usd_year": opex_components["collection"],
             "complete": collection_complete,
         },
@@ -728,7 +792,7 @@ def calculate_parametric_budget(
             "Personal = cantidad × sueldo mensual × meses × (1 + cargas sociales/100); horas semanales se registran para trazabilidad, no prorratean el sueldo ingresado.",
             "Energía = kWh/año × tarifa USD/kWh; kWh/año proviene de kW × factor de carga × horas × días × cantidad o kWh/t × toneladas de la base elegida.",
             "Combustible = cantidad × L/h × horas/año × USD/L.",
-            "Recolección usa un único método por escenario; modo cuadrilla calcula jornales-persona y días requeridos; manual y mecanizada deben sumar 100%.",
+            "Recolección usa un único método por escenario. La cuadrilla puede usar rendimiento t/persona/jornada o kg/persona/hora × horas programadas × (1 − improductivo); el costo manual agrega jornales, herramientas/persona/día y supervisión porcentual. El servicio mecanizado se calcula por tonelada y sus insumos/operadores/mantenimiento se cargan aparte.",
             "Transporte usa una única tarifa por t·km o vehículo·km; viajes = techo(toneladas/capacidad) y la distancia de retorno se incluye solo si se marca.",
             "OPEX industrial = mantenimiento no incluido en fichas de activos + insumos por tonelada procesada + envases por kg vendido + otros costos anuales.",
             "CAPEX adicional = cantidad × costo unitario. El terreno no tiene partida predeterminada; registrarlo solo ante una operación de adquisición real.",

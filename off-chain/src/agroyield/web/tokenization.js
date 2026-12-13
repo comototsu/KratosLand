@@ -59,7 +59,7 @@
       : `<div class="token-status warn"><strong>Proveedor Preprod no verificado</strong><span>La conexión de lectura se comprobará al preparar una emisión.</span></div>`;
     view.innerHTML = `<div class="token-page">
       <header class="token-heading"><div><span class="eyebrow">AGROFI · CAMPAÑA TOKENIZADA</span><h1>Financiación tokenizada</h1><p>Configuración ligada a <strong>${esc(project.name)}</strong> y al escenario económico seleccionado.</p></div><span class="token-network-badge">Cardano Preprod</span></header>
-      <div class="token-notice"><strong>Demostración, no oferta de inversión.</strong> El token representa solo la descripción configurada abajo; por sí mismo no crea derechos legales, no representa titularidad inmobiliaria ni promete rendimientos. Financiamiento, participación y destino requieren documentación contractual y validación jurídica independientes.</div>
+      <div class="token-notice"><strong>Demostración, no oferta de inversión.</strong> El token representa solo la descripción configurada abajo; por sí mismo no crea derechos legales, no representa titularidad inmobiliaria ni promete rendimientos. Esta aplicación no recauda ni registra aportes. Financiamiento, participación y destino requieren documentación contractual y validación jurídica independientes.</div>
       <section class="token-connection-grid">
         <article class="panel token-connection"><div class="panel-heading"><div><h2>1 · Wallet Cardano</h2><p>Conexión CIP-30; la frase semilla nunca se solicita ni se envía al servidor.</p></div><span class="tag">${walletApi ? "Conectada en esta sesión" : "Sin conectar"}</span></div>
           <div class="token-wallet-controls"><select id="token-wallet-choice" class="select-control" ${walletList.length ? "" : "disabled"}>${walletOptions || `<option value="">No se detectó una wallet CIP-30</option>`}</select><button class="button secondary" data-token-action="connect" ${walletList.length ? "" : "disabled"}>${walletApi ? "Conectada" : "Conectar wallet"}</button></div>
@@ -83,6 +83,7 @@
             <label class="wide">Hitos del proyecto <span class="optional">uno por línea</span><textarea name="milestones" maxlength="3219" rows="3">${esc((config.milestones || []).join("\n"))}</textarea></label>
           </div>
           <div class="token-funding-check" id="token-funding-check"></div>
+          <div class="token-summary-grid" id="token-funding-summary"></div>
           <div class="token-actions"><button class="button secondary" type="button" data-token-action="save-config">Guardar configuración</button><button class="button primary" type="button" data-token-action="prepare" ${walletApi ? "" : "disabled"}>Preparar, firmar y emitir en Preprod</button></div>
         </form>
         <p class="field-hint">La cantidad on-chain es la oferta entera × 10<sup>decimales</sup>; el símbolo y los decimales no son reglas del ledger. Al confirmarse, podrás descargar un borrador CIP-26 sin atestaciones para verificar y presentar manualmente; la emisión no publica metadata automáticamente. El objetivo debe coincidir con oferta × precio de referencia.</p>
@@ -146,6 +147,11 @@
     output.classList.toggle("ok", aligned);
     output.classList.toggle("warn", !aligned);
     output.innerHTML = `<span>Oferta × precio de referencia: <strong>${fmt(implied, activeProject().currency)}</strong></span><span>Objetivo configurado: <strong>${fmt(goal, activeProject().currency)}</strong></span><span>${aligned ? "✓ Coinciden" : `Diferencia: ${fmt(delta, activeProject().currency)} · ajustá objetivo, precio u oferta`}</span>`;
+    const summary = document.querySelector("#token-funding-summary");
+    if (summary) {
+      const milestones = String(data.milestones || "").split("\n").map((item) => item.trim()).filter(Boolean);
+      summary.innerHTML = `<div><span>Precio de referencia</span><strong>${fmt(price, activeProject().currency)} / token</strong></div><div><span>Oferta configurada</span><strong>${formatNumber(supply, 0)} ${esc(data.symbol || "TOKEN")}</strong></div><div><span>Capital captado</span><strong>No registrado</strong><small>Esta aplicación no acepta aportes ni pagos.</small></div><div class="wide"><span>Uso previsto</span><strong>${esc(data.use_of_funds.trim() || "Pendiente de definir")}</strong></div><div class="wide"><span>Hitos</span><strong>${milestones.length ? milestones.map(esc).join(" · ") : "Pendientes de definir"}</strong></div>`;
+    }
     const prepareButton = document.querySelector('[data-token-action="prepare"]');
     if (prepareButton) prepareButton.disabled = !walletApi || !aligned;
   }

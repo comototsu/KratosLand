@@ -659,7 +659,11 @@ def simulate(parameters: dict[str, Any]) -> dict[str, Any]:
             "quantity_kg": collected_kg,
             "quantity_t": collected_kg / 1000,
             "collection_days": campaign_days,
-            "formula": "kg recolectados × tarifa normalizada por kg",
+            "formula": (
+                "toneladas recolectadas × tarifa por tonelada"
+                if collection_unit == "t"
+                else "kg recolectados × tarifa por kg"
+            ),
             "total": harvest_cost,
         }
     fixed_cost_components = {
@@ -890,26 +894,48 @@ def sensitivity(parameters: dict[str, Any]) -> list[dict[str, Any]]:
     base = validate_parameters(parameters)
     cases: list[tuple[str, dict[str, Any]]] = [("Actual", base)]
 
+    if base["collection_cost_unit"] == "t":
+        for rate in (300, 450, 700):
+            collection_case = copy.deepcopy(base)
+            collection_case["harvest_cost_ars_per_kg"] = rate
+            cases.append((f"Recolección {rate} {base['collection_cost_unit']}", collection_case))
+
     lower_yield = copy.deepcopy(base)
     lower_yield["yield_per_tree_kg_year"] *= 0.8
     cases.append(("Producción por árbol −20%", lower_yield))
 
-    higher_harvest_cost = copy.deepcopy(base)
-    higher_harvest_cost["harvest_cost_ars_per_kg"] *= 1.2
-    cases.append(("Costo de recolección +20%", higher_harvest_cost))
+    higher_yield = copy.deepcopy(base)
+    higher_yield["yield_per_tree_kg_year"] *= 1.2
+    cases.append(("Producción por árbol +20%", higher_yield))
+
+    if base["collection_cost_unit"] != "t":
+        higher_harvest_cost = copy.deepcopy(base)
+        higher_harvest_cost["harvest_cost_ars_per_kg"] *= 1.2
+        cases.append(("Costo de recolección +20%", higher_harvest_cost))
+
+    lower_flour_price = copy.deepcopy(base)
+    lower_flour_price["flour_price"] *= 0.85
+    cases.append(("Precio harina −15%", lower_flour_price))
 
     higher_flour_price = copy.deepcopy(base)
     higher_flour_price["flour_price"] *= 1.15
     cases.append(("Precio harina +15%", higher_flour_price))
 
-    lower_availability = copy.deepcopy(base)
-    lower_availability["machine_availability_pct"] = 60
-    cases.append(("Disponibilidad de planta 60%", lower_availability))
+    if not math.isclose(base["machine_availability_pct"], 60):
+        lower_availability = copy.deepcopy(base)
+        lower_availability["machine_availability_pct"] = 60
+        cases.append(("Disponibilidad de planta 60%", lower_availability))
 
-    more_mechanized = copy.deepcopy(base)
-    more_mechanized["mechanized_collection_pct"] = min(100, base["mechanized_collection_pct"] + 20)
-    more_mechanized["manual_collection_pct"] = 100 - more_mechanized["mechanized_collection_pct"]
-    cases.append(("Mecanización +20 puntos", more_mechanized))
+    if base["mechanized_collection_pct"] < 100:
+        more_mechanized = copy.deepcopy(base)
+        more_mechanized["mechanized_collection_pct"] = min(100, base["mechanized_collection_pct"] + 20)
+        more_mechanized["manual_collection_pct"] = 100 - more_mechanized["mechanized_collection_pct"]
+        cases.append(("Mecanización +20 puntos", more_mechanized))
+
+    if base["transport_cost_ars_year"] > 0:
+        higher_logistics = copy.deepcopy(base)
+        higher_logistics["transport_cost_ars_year"] *= 1.2
+        cases.append(("Logística +20%", higher_logistics))
 
     base_result = simulate(base)
     rows = []
@@ -928,8 +954,9 @@ def sensitivity(parameters: dict[str, Any]) -> list[dict[str, Any]]:
                 note = "La disponibilidad cambia la capacidad efectiva; el volumen recolectado no cambia."
         elif label == "Mecanización +20 puntos":
             note = (
-                "Solo redistribuye el volumen entre modalidades: este simulador no tiene tarifas, productividad, "
-                "dotación, combustible, mantenimiento ni CAPEX separados por método."
+                "La mezcla cambia, pero este simulador simple aplica una tarifa común por tonelada y no calcula "
+                "costos distintos por modalidad. Para productividad, cuadrillas y costos de maquinaria usá "
+                "Plan AgroFi → Presupuesto paramétrico."
             )
         else:
             note = ""
@@ -953,6 +980,7 @@ def sensitivity(parameters: dict[str, Any]) -> list[dict[str, Any]]:
                         "mechanized_collection_pct",
                         "harvest_cost_ars_per_kg",
                         "collection_cost_unit",
+                        "transport_cost_ars_year",
                     )
                 },
                 "parameter_changes": {
@@ -963,6 +991,7 @@ def sensitivity(parameters: dict[str, Any]) -> list[dict[str, Any]]:
                         "manual_collection_pct",
                         "mechanized_collection_pct",
                         "harvest_cost_ars_per_kg",
+                        "transport_cost_ars_year",
                     )
                 },
                 "production_detail": {
@@ -976,6 +1005,7 @@ def sensitivity(parameters: dict[str, Any]) -> list[dict[str, Any]]:
                     "fixed_annual": financial["fixed_operating_costs_ars_year"],
                     "harvest": financial["harvest_cost_ars_year"],
                     "commercial": financial["commercial_cost_ars_year"],
+                    "transport": financial["cost_components_ars_year"]["transport"],
                 },
                 "collection_cost_trace": financial["collection_cost_trace"],
                 "mechanization_economics_modelled": False,

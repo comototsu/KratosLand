@@ -112,7 +112,8 @@ def test_collection_modes_are_exclusive_and_crew_capacity_is_reported():
     inputs["collection"].update({
         "method": "crew", "manual_share_pct": 100, "mechanized_share_pct": 0,
         "crew_count": 2, "productivity_t_per_worker_day": 1,
-        "daily_cost_usd_per_worker": 100,
+        "daily_cost_usd_per_worker": 100, "tools_cost_usd_per_worker_day": 0,
+        "supervision_pct": 0,
         "cost_usd_per_tonne": 10,
     })
     result = calculate_parametric_budget(inputs, operation())
@@ -132,11 +133,44 @@ def test_collection_modes_are_exclusive_and_crew_capacity_is_reported():
     duplicate["collection"].update({
         "method": "crew", "manual_share_pct": 100, "mechanized_share_pct": 0,
         "crew_count": 2, "productivity_t_per_worker_day": 1,
-        "daily_cost_usd_per_worker": 100,
+        "daily_cost_usd_per_worker": 100, "tools_cost_usd_per_worker_day": 0,
+        "supervision_pct": 0,
     })
     duplicate["personnel"][0].update({"id": "harvesting", "role": "Cuadrilla de recolección"})
     with pytest.raises(ValueError, match="personal.*duplicado"):
         calculate_parametric_budget(duplicate, operation())
+
+
+def test_hourly_manual_collection_includes_idle_time_tools_supervision_and_mechanized_service():
+    inputs = complete_inputs()
+    inputs["collection"].update({
+        "method": "crew", "manual_share_pct": 60, "mechanized_share_pct": 40,
+        "crew_count": 2, "productivity_t_per_worker_day": None,
+        "hours_per_worker_day": 8, "unproductive_time_pct": 25,
+        "productivity_kg_per_worker_hour": 100,
+        "daily_cost_usd_per_worker": 100, "tools_cost_usd_per_worker_day": 5,
+        "supervision_pct": 10, "mechanized_cost_usd_per_tonne": 20,
+    })
+
+    result = calculate_parametric_budget(inputs, operation())
+    collection = result["collection"]
+
+    assert collection["effective_hours_per_worker_day"] == pytest.approx(6)
+    assert collection["productivity_t_per_worker_day"] == pytest.approx(0.6)
+    assert collection["worker_days"] == pytest.approx(100)
+    assert collection["crew_days_required"] == pytest.approx(50)
+    assert collection["manual_labor_cost_usd"] == pytest.approx(10_000)
+    assert collection["tools_cost_usd"] == pytest.approx(500)
+    assert collection["supervision_cost_usd"] == pytest.approx(1_000)
+    assert collection["mechanized_service_cost_usd"] == pytest.approx(800)
+    assert collection["opex_usd_year"] == pytest.approx(12_300)
+    assert collection["capacity_sufficient"] is True
+    assert collection["missing_inputs"] == []
+
+    ambiguous = copy.deepcopy(inputs)
+    ambiguous["collection"]["productivity_t_per_worker_day"] = 0.5
+    with pytest.raises(ValueError, match="no ambas"):
+        validate_cost_model(ambiguous)
 
 
 def test_energy_specific_consumption_uses_processed_mass_once():

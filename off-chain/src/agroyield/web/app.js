@@ -751,15 +751,22 @@ function renderEditor(view) {
   app.collectionUnitTouched = Object.hasOwn(scenario.parameters, "collection_cost_unit");
   const scenarios = projectScenarios();
   const scenarioOptions = scenarios.map((item) => `<option value="${item.id}" ${item.id === scenario.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
+  const demoEconomicButton = scenario.name === "Demo Hackathon"
+    ? `<button class="button secondary small-button" data-action="reset-demo-costs">Aplicar supuestos económicos iniciales</button>`
+    : "";
+  const demoNotice = scenario.name === "Demo Hackathon"
+    ? `<div class="notice-banner economic-alert"><span class="notice-icon">!</span><p><strong>Supuestos de demostración:</strong> tarifa manual central ${formatCurrency(scenario.parameters.harvest_cost_ars_per_kg, project.currency)}/t (equivalente a ${formatCurrency(scenario.parameters.harvest_cost_ars_per_kg / 1000, project.currency)}/kg), con sensibilidad a 300/450/700 por tonelada. Son supuestos, no cotizaciones. Los costos agregados restantes y CAPEX/capital de trabajo son estimaciones editables sin validar; desglosá recursos físicos en <strong>Plan AgroFi → Presupuesto paramétrico</strong>. El simulador simple usa una tarifa común y no atribuye costos distintos a la mezcla mecanizada.</p></div>`
+    : "";
   view.innerHTML = heading("MOTOR DE SIMULACIÓN", "Editor de escenarios", `${escapeHtml(project.name)} · edición en tiempo real · valores guardados localmente`, `<button class="button secondary" data-action="edit-project">Editar proyecto</button>`)
     + `<div class="editor-toolbar">
       <div class="scenario-picker"><label for="scenario-select">ESCENARIO ACTIVO</label><select id="scenario-select" class="select-control">${scenarioOptions}</select><input id="scenario-name" class="select-control" aria-label="Nombre del escenario" value="${escapeHtml(scenario.name)}" maxlength="100" /></div>
-      <div class="scenario-actions"><span id="save-status" class="saved-status">Guardado</span><button class="button secondary small-button" data-action="create-demo-scenario">Crear Demo Hackathon</button><button class="button secondary small-button" data-action="new-scenario">＋ Crear</button><button class="button secondary small-button" data-action="duplicate-scenario">Duplicar</button><button class="button secondary small-button" data-action="delete-scenario" ${scenarios.length <= 1 ? "disabled" : ""}>Eliminar</button><a class="button secondary small-button" href="/api/export.csv?scenario_id=${scenario.id}">CSV ↓</a><button class="button primary small-button" data-action="run-scenario">▶ Guardar simulación</button></div>
+      <div class="scenario-actions"><span id="save-status" class="saved-status">Guardado</span><button class="button secondary small-button" data-action="create-demo-scenario">Crear Demo Hackathon</button>${demoEconomicButton}<button class="button secondary small-button" data-action="new-scenario">＋ Crear</button><button class="button secondary small-button" data-action="duplicate-scenario">Duplicar</button><button class="button secondary small-button" data-action="delete-scenario" ${scenarios.length <= 1 ? "disabled" : ""}>Eliminar</button><a class="button secondary small-button" href="/api/export.csv?scenario_id=${scenario.id}">CSV ↓</a><button class="button primary small-button" data-action="run-scenario">▶ Guardar simulación</button></div>
     </div>
     <div class="editor-layout">
       <section class="panel parameter-panel"><div class="panel-heading"><div><h2>Supuestos de entrada</h2><p>Modificá variables; los resultados se recalculan mientras editás.</p></div><span class="tag">${escapeHtml(project.currency)} · anual</span></div>
         <p class="parameter-note">Modelo simplificado por árbol: usa una densidad media configurable y no representa sectores ni un inventario forestal. Para el bosque natural de Pipanaco y la planificación de equipos/financiación, usá Plan AgroFi; este resultado es una comparación independiente, no un dato medido.</p>
         <p class="parameter-note">La recolección manual y mecanizada suman 100%. Semillas, harina y subproductos se calculan como fracciones separadas: no se convierte automáticamente el remanente en harina.</p>
+        ${demoNotice}
         ${renderParameterSections(scenario, project)}
       </section>
       <div class="result-column"><div id="live-results" class="panel result-panel"><div class="loading">Calculando escenario…</div></div><div id="sensitivity-results" class="panel result-panel"><div class="loading">Preparando sensibilidad…</div></div></div>
@@ -900,12 +907,12 @@ function renderSensitivity(rows, project) {
     const production = row.production_detail;
     const costs = row.cost_breakdown;
     const inputSummary = `Planta ${formatPercent(inputs.machine_availability_pct)} · manual ${formatPercent(inputs.manual_collection_pct)} / mecanizada ${formatPercent(inputs.mechanized_collection_pct)}`;
-    const costSummary = `Fijos ${formatCompact(costs.fixed_annual, project.currency)} · recolección ${formatCompact(costs.harvest, project.currency)} · comercialización ${formatCompact(costs.commercial, project.currency)}`;
+    const costSummary = `Fijos ${formatCompact(costs.fixed_annual, project.currency)} · recolección ${formatCompact(costs.harvest, project.currency)} · logística ${formatCompact(costs.transport, project.currency)} · comercialización ${formatCompact(costs.commercial, project.currency)}`;
     return `<tr><td><strong>${escapeHtml(row.case)}</strong><small>${inputSummary}</small>${row.note ? `<small>${escapeHtml(row.note)}</small>` : ""}</td><td>${formatNumber(row.collected_tonnes, 1)} t</td><td>${formatNumber(production.processable_tonnes, 1)} t</td><td>${formatNumber(row.flour_kg / 1000, 1)} t</td><td>${formatCompact(row.revenue_ars, project.currency)}</td><td>${formatCompact(row.ebitda_ars, project.currency)}<small>${costSummary}</small></td><td>${formatCompact(row.npv_ars, project.currency)}</td></tr>`;
   }).join("");
-  return `<div class="panel-heading"><div><h2>Sensibilidad</h2><p>Cambios aislados alrededor del escenario activo · importes en ${escapeHtml(project.currency)}</p></div><span class="tag">6 pruebas</span></div>
+  return `<div class="panel-heading"><div><h2>Sensibilidad</h2><p>Cambios aislados alrededor del escenario activo · importes en ${escapeHtml(project.currency)}</p></div><span class="tag">${rows.length} pruebas</span></div>
     <div class="comparison-table-wrap"><table class="sensitivity-table"><thead><tr><th>Caso y entradas aplicadas</th><th>Recolectado (t/año)</th><th>Procesado (t/año)</th><th>Harina (t/año)</th><th>Ingresos (${escapeHtml(project.currency)}/año)</th><th>EBITDA (${escapeHtml(project.currency)}/año) · costos clave</th><th>VAN (${escapeHtml(project.currency)})</th></tr></thead><tbody>${body}</tbody></table></div>
-    <p class="field-hint" style="margin-top:9px">Incluye producción por árbol −20%, recolección +20%, precio de harina +15%, disponibilidad fijada en 60% y mecanización +20 puntos. Si el escenario ya está al 60%, esa fila no cambia parámetros; la capacidad solo reduce el procesado si es el cuello de botella. En el simulador simple, mecanizar solo redistribuye el volumen: no estima productividad, personal, combustible, mantenimiento ni CAPEX por modalidad. Para evaluar esos efectos, cargá sus datos en Plan AgroFi → Presupuesto paramétrico; no se imputan aquí valores no documentados.</p>`;
+    <p class="field-hint" style="margin-top:9px">La matriz incluye cambios de producción ±20%, precio de harina ±15% y logística +20%; también 300/450/700 por tonelada cuando la unidad de recolección es t. Las filas de disponibilidad o mecanización solo aparecen si el parámetro cambia. La disponibilidad reduce el procesado solo cuando limita la capacidad; la mecanización redistribuye volumen, pero no cambia costos en este simulador simple porque no hay tarifas diferenciadas. Para productividad, cuadrillas, combustible, mantenimiento y alquiler/amortización de maquinaria, cargá datos en Plan AgroFi → Presupuesto paramétrico; no se imputan valores no documentados. Restablecer los supuestos de Demo es una acción explícita que conserva un registro antes/después.</p>`;
 }
 
 function readFormParameters() {
@@ -1645,6 +1652,22 @@ async function handleClick(event) {
       showToast(response.created
         ? "Demo Hackathon creada como copia independiente; los escenarios históricos no se modificaron."
         : "Se abrió la Demo Hackathon existente; los escenarios históricos no se modificaron.");
+    } catch (error) { showToast(error.message, true); }
+    return;
+  }
+  if (event.target.closest('[data-action="reset-demo-costs"]')) {
+    const scenario = activeScenario();
+    if (!scenario || scenario.name !== "Demo Hackathon") return;
+    if (!window.confirm("Se restablecerán únicamente los costos agregados, la tarifa de recolección, la mezcla manual/mecanizada, CAPEX y capital de trabajo de Demo Hackathon. Se conservarán producción, rendimientos, precios, perfil comercial y los escenarios históricos. El cambio quedará registrado en el historial del escenario. ¿Continuar?")) return;
+    try {
+      if (app.editorDirty || app.commercialDirty) await saveCurrentInputs();
+      const response = await api(`/api/scenarios/${scenario.id}/demo-costs`, { method: "POST", body: "{}" });
+      app.state = await api("/api/state");
+      app.scenarioId = response.scenario.id;
+      await render();
+      showToast(response.migration
+        ? "Supuestos económicos de Demo aplicados; se guardó el antes/después para trazabilidad."
+        : "Demo ya tenía los supuestos económicos iniciales.");
     } catch (error) { showToast(error.message, true); }
     return;
   }

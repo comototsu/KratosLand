@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#102b24" />
+    <meta name="description" content="Simulador local de producción, procesamiento y economía agroindustrial." />
+    <title>AgroYield · KratosLand</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/planning.css" />
+    <link rel="stylesheet" href="/static/economics.css" />
+    <link rel="stylesheet" href="/static/tokenization.css" />
+    <link rel="stylesheet" href="/static/price-analysis.css" />
+    <script src="/static/planning.js" defer></script>
+    <script src="/static/tokenization.js" defer></script>
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#dashboard" aria-label="AgroYield inicio">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span><strong>Kratos<span>Land</span></strong><small>AGROYIELD SIMULATOR</small></span>
+        </a>
+
+        <div class="sidebar-label">ESPACIO DE TRABAJO</div>
+        <nav class="primary-nav" aria-label="Navegación principal">
+          <button class="nav-link active" data-page="dashboard"><span class="nav-icon">◫</span> Resumen</button>
+          <button class="nav-link" data-page="planning"><span class="nav-icon">⌂</span> Plan AgroFi</button>
+          <button class="nav-link" data-page="tokenization"><span class="nav-icon">◈</span> Financiación tokenizada</button>
+          <button class="nav-link" data-page="editor"><span class="nav-icon">⌁</span> Simulador simple</button>
+          <button class="nav-link" data-page="compare"><span class="nav-icon">▥</span> Escenarios</button>
+          <button class="nav-link" data-page="price-analysis"><span class="nav-icon">＄</span> Precios y retorno</button>
+          <button class="nav-link" data-page="economics"><span class="nav-icon">≋</span> Auditoría económica</button>
+          <button class="nav-link" data-page="reports"><span class="nav-icon">▤</span> Reportes</button>
+        </nav>
+
+        <div class="sidebar-project-heading">
+          <span class="sidebar-label">PROYECTOS</span>
+          <button class="icon-button" id="new-project-shortcut" title="Crear proyecto" aria-label="Crear proyecto">＋</button>
+        </div>
+        <div id="project-list" class="project-list"></div>
+
+        <div class="sidebar-bottom">
+          <div class="offline-indicator"><span></span><div><strong>Modo local</strong><small>Sin conexión blockchain</small></div></div>
+          <div class="sidebar-version">PIPANACO AGROFI <span>·</span> MVP</div>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div class="breadcrumb"><span>KratosLand</span><i>/</i><strong id="top-project-name">AgroYield</strong></div>
+          <div class="topbar-actions">
+            <span class="assumption-chip"><span>◆</span> Supuestos editables</span>
+            <button class="avatar" title="Aplicación local" aria-label="Aplicación local">AG</button>
+          </div>
+        </header>
+        <div id="notice" class="notice-banner" role="note">
+          <span class="notice-icon">i</span>
+          <p><strong>Modelo demostrativo.</strong> Producción, rendimientos, precios y costos iniciales son hipótesis editables; no representan mediciones del bosque ni cotizaciones reales.</p>
+          <button id="dismiss-notice" class="icon-button" aria-label="Cerrar aviso">×</button>
+        </div>
+        <section id="view" class="page-content" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <dialog id="project-dialog" class="modal">
+      <form id="project-form">
+        <div class="modal-heading"><div><span class="eyebrow">PORTAFOLIO AGROINDUSTRIAL</span><h2 id="project-dialog-title">Nuevo proyecto</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Cerrar">×</button></div>
+        <input type="hidden" name="project_id" />
+        <div class="form-grid">
+          <label class="wide">Nombre del proyecto<input name="name" required maxlength="140" placeholder="Ej. Algarrobal Norte" /></label>
+          <label>Ubicación<input name="location" required maxlength="180" placeholder="Provincia, país" /></label>
+          <label>Superficie inicial (ha)<input name="area_ha" type="number" min="0.01" max="1000000" step="0.01" required value="200" /></label>
+          <label>Tipo de explotación<input name="exploitation_type" required maxlength="100" placeholder="Bosque nativo, cultivo…" /></label>
+          <label>Actividad agroindustrial<input name="activity" required maxlength="240" placeholder="Producción y procesamiento…" /></label>
+          <label>Moneda de referencia<select name="currency"><option value="USD">USD · Dólar estadounidense</option><option value="USDM">USDM · Stablecoin USD</option><option value="DJED">DJED · Stablecoin USD</option></select></label>
+          <p class="field-hint wide">USDM y DJED se modelan nominalmente 1:1 con USD; el simulador no consulta cotizaciones ni verifica su paridad. Cambiar la moneda no convierte los importes: revisá precios y costos.</p>
+          <label class="wide">Descripción<textarea name="description" rows="3" maxlength="1200" placeholder="Objetivo y alcance del proyecto"></textarea></label>
+          <label class="wide">Referencia de campaña futura <span class="optional">opcional</span><input name="campaign_reference" maxlength="200" placeholder="Referencia interna (no crea ni verifica una campaña on-chain)" /></label>
+        </div>
+        <div class="modal-actions"><button type="button" class="button secondary" data-close-dialog>Cancelar</button><button type="submit" class="button primary">Guardar proyecto</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="scenario-dialog" class="modal compact-modal">
+      <form id="scenario-form">
+        <div class="modal-heading"><div><span class="eyebrow">NUEVO ESCENARIO</span><h2>Crear escenario</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Cerrar">×</button></div>
+        <label>Nombre<input name="name" required maxlength="100" placeholder="Ej. Cosecha mecanizada" /></label>
+        <p class="muted small">Se copiarán los parámetros del escenario activo; luego podrás editarlos de forma independiente.</p>
+        <div class="modal-actions"><button type="button" class="button secondary" data-close-dialog>Cancelar</button><button type="submit" class="button primary">Crear escenario</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="quote-dialog" class="modal">
+      <form id="quote-form">
+        <div class="modal-heading"><div><span class="eyebrow">INVENTARIO DE MAQUINARIA</span><h2>Agregar cotización</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Cerrar">×</button></div>
+        <input type="hidden" name="machine_id" />
+        <div class="form-grid">
+          <label>Proveedor<input name="provider" required maxlength="180" /></label>
+          <label>País de origen<input name="country" maxlength="100" /></label>
+          <label>Precio de compra (USD)<input name="price_usd" type="number" min="0" step="0.01" /></label>
+          <label>Modalidad<select name="acquisition_mode"><option>Compra</option><option>Alquiler</option><option>Servicio contratado</option></select></label>
+          <label>Transporte (USD)<input name="transport_usd" type="number" min="0" step="0.01" /></label>
+          <label>Importación (USD)<input name="import_usd" type="number" min="0" step="0.01" /></label>
+          <label>Instalación (USD)<input name="installation_usd" type="number" min="0" step="0.01" /></label>
+          <label>Puesta en marcha (USD)<input name="commissioning_usd" type="number" min="0" step="0.01" /></label>
+          <label>Mantenimiento anual (USD)<input name="annual_maintenance_usd" type="number" min="0" step="0.01" /></label>
+          <label>Alquiler anual (USD)<input name="annual_lease_usd" type="number" min="0" step="0.01" /></label>
+          <label>Servicio contratado (USD/t)<input name="service_usd_per_t" type="number" min="0" step="0.01" /></label>
+          <label>Capacidad (kg/h)<input name="capacity_kg_h" type="number" min="0" step="0.1" /></label>
+          <label>Rendimiento de campo (kg/ha/día)<input name="capacity_kg_ha_day" type="number" min="0" step="0.1" /></label>
+          <label>Área instalada (m²)<input name="installation_area_m2" type="number" min="0" step="0.1" /></label>
+          <label>Dimensiones (L×A×H)<input name="dimensions" maxlength="180" /></label>
+          <label>Peso (kg)<input name="weight_kg" type="number" min="0" step="0.1" /></label>
+          <label>Material constructivo<input name="construction_material" maxlength="180" /></label>
+          <label>Potencia (kW)<input name="power_kw" type="number" min="0" step="0.1" /></label>
+          <label>Energía específica (kWh/t)<input name="energy_kwh_t" type="number" min="0" step="0.1" /></label>
+          <label>Alimentación requerida<input name="power_supply" maxlength="120" /></label>
+          <label>Consumo de combustible (L/h)<input name="fuel_l_h" type="number" min="0" step="0.1" /></label>
+          <label>Operarios requeridos<input name="operators_required" type="number" min="0" step="1" /></label>
+          <label>Vida útil (años)<input name="useful_life_years" type="number" min="0" step="1" /></label>
+          <label class="wide">Requisitos de instalación<textarea name="installation_requirements" rows="2" maxlength="400"></textarea></label>
+          <label class="wide">Equipos complementarios<textarea name="complementary_equipment" rows="2" maxlength="300"></textarea></label>
+          <label>Estado<select name="status"><option>Cotizado</option><option>En evaluación</option><option>Seleccionado</option></select></label>
+          <label>Fecha de cotización<input name="date" type="date" /></label>
+          <label class="wide">Enlace comercial<input name="url" type="url" maxlength="500" placeholder="https://…" /></label>
+          <label class="wide">Notas<textarea name="notes" rows="2" maxlength="500"></textarea></label>
+        </div>
+        <div class="modal-actions"><button type="button" class="button secondary" data-close-dialog>Cancelar</button><button type="submit" class="button primary">Guardar cotización</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="contribution-dialog" class="modal compact-modal">
+      <form id="contribution-form">
+        <div class="modal-heading"><div><span class="eyebrow">FUNDING · REGISTRO LOCAL</span><h2>Registrar aporte simulado</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Cerrar">×</button></div>
+        <label>Referencia del participante <span class="optional">alias, no datos personales</span><input name="participant_ref" maxlength="120" placeholder="Ej. participante-01" /></label>
+        <label>Unidades (mínimo 1)<input name="units" type="number" min="1" step="1" value="1" required /></label>
+        <p class="muted small">Importe calculado automáticamente como unidades × precio vigente por unidad. No se conecta a una billetera ni confirma un pago.</p>
+        <label>Estado<select name="status"><option>Comprometido</option><option>Recibido</option><option>Cancelado</option></select></label>
+        <label>Fecha<input name="date" type="date" /></label>
+        <label>Referencia futura (hash / comprobante)<input name="reference" maxlength="180" placeholder="Opcional; no se valida contra Cardano" /></label>
+        <div class="modal-actions"><button type="button" class="button secondary" data-close-dialog>Cancelar</button><button type="submit" class="button primary">Guardar aporte</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="expense-dialog" class="modal compact-modal">
+      <form id="expense-form">
+        <div class="modal-heading"><div><span class="eyebrow">PRESUPUESTO · TRAZABILIDAD</span><h2>Registrar gasto ejecutado</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Cerrar">×</button></div>
+        <input type="hidden" name="budget_index" />
+        <label>Descripción<input name="description" required maxlength="180" /></label>
+        <label>Importe (USD)<input name="amount_usd" type="number" min="0.01" step="0.01" required /></label>
+        <label>Fecha<input name="date" type="date" /></label>
+        <label>Enlace del comprobante<input name="receipt_url" type="url" maxlength="500" placeholder="https://…" /></label>
+        <label>Referencia<input name="reference" maxlength="180" placeholder="Factura, orden o comprobante" /></label>
+        <div class="modal-actions"><button type="button" class="button secondary" data-close-dialog>Cancelar</button><button type="submit" class="button primary">Guardar gasto</button></div>
+      </form>
+    </dialog>
+  </body>
+</html>

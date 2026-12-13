@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import requests
 from blockfrost import BlockFrostApi
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from pycardano import (
     Address,
     BlockFrostChainContext,
@@ -74,7 +74,7 @@ class GiftCardEnv:
     """
 
     network: str
-    mnemonic: str = field(repr=False)
+    mnemonic: str = field(default="", repr=False)
     indexer_url: str = field(default="", repr=False)
     yaci_admin_url: str = field(default="", repr=False)
     demeter_api_key: str = field(default="", repr=False)
@@ -84,16 +84,32 @@ class GiftCardEnv:
         return Network.MAINNET if self.network == "mainnet" else Network.TESTNET
 
 
-def load_env(files: Iterable[Path] = DEFAULT_ENV_FILES) -> GiftCardEnv:
+def load_env(
+    files: Iterable[Path] = DEFAULT_ENV_FILES,
+    *,
+    require_mnemonic: bool = True,
+    include_mnemonic: bool = True,
+) -> GiftCardEnv:
     """Read the dotenv files without overriding what is already set.
 
     Raises `ConfigError`, listing what is missing, if the result is incomplete.
     """
-    for path in files:
-        load_dotenv(path, override=False)
+    file_values: dict[str, str] = {}
+    if include_mnemonic:
+        for path in files:
+            load_dotenv(path, override=False)
+    else:
+        for path in files:
+            values = dotenv_values(path)
+            for key in ("CARDANO_NETWORK", "INDEXER_URL", "DEMETER_API_KEY", "YACI_ADMIN_URL"):
+                value = values.get(key)
+                if key not in file_values and value is not None:
+                    file_values[key] = value
 
     def read(key: str) -> str:
-        return os.environ.get(key, "").strip()
+        if key == "MNEMONIC" and not include_mnemonic:
+            return ""
+        return os.environ.get(key, file_values.get(key, "")).strip()
 
     network = read("CARDANO_NETWORK") or "preview"
     indexer_url = read("INDEXER_URL").rstrip("/")
@@ -105,7 +121,7 @@ def load_env(files: Iterable[Path] = DEFAULT_ENV_FILES) -> GiftCardEnv:
         missing.append("CARDANO_NETWORK (one of preview|preprod|mainnet)")
     if not indexer_url and not api_key:
         missing.append("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)")
-    if not mnemonic:
+    if require_mnemonic and not mnemonic:
         missing.append("MNEMONIC")
     if missing:
         raise ConfigError(missing)

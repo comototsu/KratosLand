@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -32,6 +33,23 @@ def test_local_endpoint_needs_no_demeter_key(monkeypatch, mnemonic):
     monkeypatch.setenv("INDEXER_URL", "http://localhost:8080/api/v1/")
     monkeypatch.delenv("DEMETER_API_KEY", raising=False)
     assert load_env(files=[]).indexer_url == "http://localhost:8080/api/v1"
+
+
+def test_provider_only_configuration_does_not_load_wallet_mnemonic(tmp_path, monkeypatch):
+    dotenv = tmp_path / ".env.local"
+    dotenv.write_text(
+        "CARDANO_NETWORK=preprod\nINDEXER_URL=https://cardano-preprod.example/api/v0\nMNEMONIC=do not load this\n",
+        encoding="utf-8",
+    )
+    for key in ("MNEMONIC", "INDEXER_URL", "CARDANO_NETWORK", "DEMETER_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+
+    env = load_env(files=[dotenv], require_mnemonic=False, include_mnemonic=False)
+
+    assert env.network == "preprod"
+    assert env.indexer_url == "https://cardano-preprod.example/api/v0"
+    assert env.mnemonic == ""
+    assert "MNEMONIC" not in os.environ
 
 
 def test_demeter_url_uses_the_documented_preprod_endpoint():

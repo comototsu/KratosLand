@@ -18,12 +18,16 @@ dependencies = [
 
 [project.scripts]
 giftcard = "giftcard.__main__:main"
+agroyield = "agroyield.__main__:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+agroyield = ["web/*.html", "web/*.css", "web/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

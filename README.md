@@ -39,14 +39,17 @@ just build-on-chain
 just test-on-chain
 ```
 
-## Off-chain: PyCardano
+## Off-chain: PyCardano and AgroYield Simulator
 
-The `off-chain/` directory contains the transaction building and submission logic written in Python.
+The `off-chain/` directory contains the GiftCard transaction-building library and the independent Python AgroYield Simulator.
 
 ```bash
 just build-off-chain
 just test-off-chain
+just -f off-chain/Justfile dev
 ```
+
+Open `http://127.0.0.1:8765` after starting `dev`. The simulator runs locally, requires no wallet, API key, Cardano node, or network access, and stores projects, scenarios, and saved runs in `~/.local/share/kratosland/agroyield.json` by default. Override the location with `AGROYIELD_DATA_FILE=/path/to/data.json`. Its initial Pipanaco project and financial parameters are demonstration assumptions, not verified production data or market quotations; methodology and limitations are in [`spec/agroyield-simulator.md`](spec/agroyield-simulator.md). A campaign reference in the project is local metadata only, not an on-chain integration.
 
 ## Devnet: Yaci DevKit
 
@@ -65,7 +68,7 @@ The active network is controlled by `CARDANO_NETWORK` in the local `.env`, which
 ```bash
 CARDANO_NETWORK=preview
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`). Put the key in `off-chain/.env.local` (copy `off-chain/.env.example`); that file is ignored by Git. Provider compatibility and authentication should be verified before connecting. Never put API keys or wallet mnemonics in the root `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for a port on that same network (`DEMETER_API_KEY`). The off-chain client selects `https://cardano-{network}.blockfrost-m1.dmtr.host/api/v0` and sends the key as Blockfrost's `project_id` header. Put the key in `off-chain/.env.local` (copy `off-chain/.env.example`); that file is ignored by Git. Leave `INDEXER_URL` blank for Demeter, since a non-empty value selects the configured local/provider endpoint instead. Never put API keys or wallet mnemonics in the root `.env`.
 
 ## Team
 

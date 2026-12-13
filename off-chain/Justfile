@@ -1,4 +1,4 @@
-# Off-chain component (PyCardano) — GiftCard
+# Off-chain component (PyCardano + AgroYield Simulator)
 # Part of KratosLand
 
 build:
@@ -11,6 +11,10 @@ test:
 # Show the loaded blueprint and whether the env is ready for txs.
 status:
     @uv run giftcard status
+
+# Start the standalone local AgroYield Simulator (no wallet or blockchain needed).
+dev:
+    @uv run agroyield --host 127.0.0.1 --port 8765
 
 # Create a gift card: mint a token and lock <lovelace> at the script address.
 # Submits to the local devnet if one is running (INDEXER_URL in ../.env), else

@@ -22,9 +22,9 @@ from pycardano import (
 NETWORKS = ("preview", "preprod", "mainnet")
 
 
-def demeter_url(network: str, api_key: str) -> str:
-    """Demeter's Blockfrost-compatible API, authenticated by the key in the hostname."""
-    return f"https://{api_key}.cardano-{network}.blockfrost-m1.demeter.run/api/v0"
+def demeter_url(network: str) -> str:
+    """Demeter's Blockfrost-compatible API endpoint for a Cardano network."""
+    return f"https://cardano-{network}.blockfrost-m1.dmtr.host/api/v0"
 
 _COMPONENT_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_FILES = (
@@ -132,11 +132,16 @@ class LocalBlockfrostContext(BlockFrostChainContext):
     is 10) would hide the rest.
     """
 
-    def __init__(self, base_url: str, network: Network = Network.TESTNET):
+    def __init__(
+        self,
+        base_url: str,
+        network: Network = Network.TESTNET,
+        project_id: str = "local",
+    ):
         self._network = network
-        self._project_id = "local"
+        self._project_id = project_id
         self._base_url = base_url
-        self.api = BlockFrostApi(project_id=self._project_id, base_url=base_url)
+        self.api = BlockFrostApi(project_id=project_id, base_url=base_url)
         self.api.api_version = None
         self.api.address_utxos = partial(self.api.address_utxos, count=100)
         self._epoch_info = self.api.epoch_latest()
@@ -146,9 +151,14 @@ class LocalBlockfrostContext(BlockFrostChainContext):
 
 
 def create_context(env: GiftCardEnv) -> ChainContext:
-    url = env.indexer_url or demeter_url(env.network, env.demeter_api_key)
+    if env.indexer_url:
+        url = env.indexer_url
+        project_id = "local"
+    else:
+        url = demeter_url(env.network)
+        project_id = env.demeter_api_key
     try:
-        return LocalBlockfrostContext(url, env.cardano_network)
+        return LocalBlockfrostContext(url, env.cardano_network, project_id)
     except Exception as error:
         message = str(error)
         for secret in (url, env.demeter_api_key):

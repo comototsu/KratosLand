@@ -10,6 +10,7 @@ from giftcard.env import (
     ConfigError,
     GiftCardEnv,
     LocalBlockfrostContext,
+    create_context,
     demeter_url,
     load_env,
     wallet_from_mnemonic,
@@ -33,11 +34,33 @@ def test_local_endpoint_needs_no_demeter_key(monkeypatch, mnemonic):
     assert load_env(files=[]).indexer_url == "http://localhost:8080/api/v1"
 
 
-def test_demeter_url_puts_the_key_in_the_hostname():
-    assert (
-        demeter_url("preprod", "key123")
-        == "https://key123.cardano-preprod.blockfrost-m1.demeter.run/api/v0"
-    )
+def test_demeter_url_uses_the_documented_preprod_endpoint():
+    assert demeter_url("preprod") == "https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0"
+
+
+def test_demeter_context_sends_the_key_as_project_id(monkeypatch, mnemonic):
+    calls = {}
+
+    class FakeBlockFrostApi:
+        def __init__(self, project_id, base_url):
+            calls["project_id"] = project_id
+            calls["base_url"] = base_url
+
+        def epoch_latest(self):
+            return {"epoch": 1}
+
+        def address_utxos(self, *args, **kwargs):
+            return []
+
+    monkeypatch.setattr("giftcard.env.BlockFrostApi", FakeBlockFrostApi)
+    env = GiftCardEnv(network="preprod", mnemonic=mnemonic, demeter_api_key="demeter-key")
+
+    create_context(env)
+
+    assert calls == {
+        "project_id": "demeter-key",
+        "base_url": "https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+    }
 
 
 def test_secret_values_are_omitted_from_representations(mnemonic):
@@ -60,7 +83,7 @@ def test_demeter_endpoint_network_must_match_configuration(monkeypatch, mnemonic
     monkeypatch.setenv("MNEMONIC", mnemonic)
     monkeypatch.setenv("CARDANO_NETWORK", "preview")
     monkeypatch.setenv(
-        "INDEXER_URL", "https://project.cardano-preprod.blockfrost-m1.demeter.run/api/v0"
+        "INDEXER_URL", "https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0"
     )
     monkeypatch.delenv("DEMETER_API_KEY", raising=False)
 
